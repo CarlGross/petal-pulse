@@ -1,0 +1,21 @@
+L1	not_assessed	index.html:40	Palette roles, fibre paper, cut-paper flower, paper ring with shadow and petal bursts are all in the code (COL, paintPaper, drawFlower, drawRing, spawnPart), but no shot could be taken: no browser runs in this sandbox
+L2	pass	brief.md:1	No references given, so none are drawn on
+L3	pass	index.html:56	2D canvas; the target is fixed at CX, CY in the centre with no camera movement
+F1	pass	index.html:432	Rings shrink on the song clock (drawStage); each press is stamped with its own song time (pressTime) and judged against it, minus the calibrated delay. Audio is scheduled to the same clock
+F2	pass	index.html:442	Perfect/Good/Miss text is set at the flower (popText) with early/late, and petals/blossoms/leaves are spawned
+F3	pass	index.html:702	The tap test sets inputOffset, and judgePress and the miss expiry both subtract it, so the judging moves
+F4	not_assessed	index.html:338	35 bars at 112 BPM = 75 s of synth kick/snare/hat/bass/pad/pluck; strong beats to 6 s, every beat to 15 s, then off-beats. A sound cannot be checked by a shot or by code reading
+F5	pass	index.html:450	A miss sets combo to 0; hits add score times the combo multiplier; both are drawn in drawHUD
+F6	pass	index.html:457	A miss drains health by miss_damage; at 0 finish(false) goes to the over screen
+F7	not_assessed	index.html:462	Each layer_hits hits in a row raise the layer target, a miss drops it, and the change applies on the bar line in schedule(); how it sounds is unchecked
+F8	pass	index.html:616	The results card shows the grade rosette, accuracy, counts, best combo and score; Space, click or Enter replays (line 642)
+M1	pass	index.html:388	calib_clicks = 8 soft clicks; the taps set the delay
+M2	not_assessed	index.html:338	The chart opens with [0, 2] bars over a kick; the sound is unchecked
+M3	not_assessed	index.html:462	The drums layer (hats on every ring) joins after 8 hits in a row, about 9 s in on a clean run; unchecked by ear
+M4	not_assessed	index.html:338	Off-beats start at bar 7 (15 s); the bass joins at about 15 s only on a clean streak; the bloom on Perfect is at line 467
+M5	not_assessed	brief.md	This is the section's (guessed) mark, not an item
+C1	pass	index.html:338	Bar 7 (15.0 s) starts the off-beat patterns; quick doubles follow from bar 17
+C2	pass	config.js:21	window_perfect 0.045, window_good 0.09
+C3	pass	index.html:450	A miss resets the combo and drains health; at zero the over screen shows the results
+C4	pass	index.html:346	Bars 25-34 (53.6-75 s) are eighth-note streams with sixteenth doubles
+C5	pass	index.html:642	Replay calls startSong(), which resets and starts from the lead-in

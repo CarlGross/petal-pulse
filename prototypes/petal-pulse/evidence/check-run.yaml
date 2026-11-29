@@ -1,0 +1,139 @@
+# The one-shot's small check (check-run/1).
+# Written by one-shot-check.sh --record: the results are /prototype's reading of
+# evidence/self-check.tsv; never edited by hand.
+kind: check-run/1
+engine: web
+browser: "unknown"
+time: "2026-11-29 16:48:57"
+checks:
+  - id: boots
+    result: not_run
+    mark: not assessed
+    why: "no-browser-runs-in-this-sandbox"
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: shot
+    result: not_run
+    mark: not assessed
+    why: "no-browser-runs-in-this-sandbox"
+    evidence:
+  - id: outlines
+    result: not_run
+    mark: not assessed
+    why: "no-browser-runs-in-this-sandbox"
+    evidence:
+      - "evidence/figures.png"
+  - id: brief-words
+    result: pass
+    evidence:
+      - "evidence/brief-words.tsv"
+  - id: emoji
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: nearest-game
+    result: pass
+    evidence:
+      - "evidence/nearest-game.txt"
+brief_checklist:
+  - id: L1
+    result: not_run
+    mark: not assessed
+    why: "Palette roles, fibre paper, cut-paper flower, paper ring with shadow and petal bursts are all in the code (COL, paintPaper, drawFlower, drawRing, spawnPart), but no shot could be taken: no browser runs in this sandbox"
+    evidence: "index.html:40"
+    item: "Look: soft pastel papercraft. A warm cream-to-peach paper background with a faint fibre texture. The target is a cut-paper flower disc with layered petals; the ring is a soft, thick paper band with a drop shadow. Palette roles: blush pink for the target, sage for Perfect, butter yellow for Good, dusty lavender for Miss, deep plum for text. Signature detail: a good hit makes the petals bloom outward and drift away. Every figure drawn, no emoji, no plain circles. *(provisional)*"
+  - id: L2
+    result: pass
+    evidence: "brief.md:1"
+    item: "References: none given."
+  - id: L3
+    result: pass
+    evidence: "index.html:56"
+    item: "View: 2D · Camera: static, target in the centre of the screen."
+  - id: F1
+    result: pass
+    evidence: "index.html:432"
+    item: "Shrinking ring onto a circle, judged by the audio clock at the moment of the click"
+  - id: F2
+    result: pass
+    evidence: "index.html:442"
+    item: "Perfect / Good / Miss grades flashed at the circle"
+  - id: F3
+    result: pass
+    evidence: "index.html:702"
+    item: "Tap-to-calibrate before the song, shifting the judging as well as the sound"
+  - id: F4
+    result: not_run
+    mark: not assessed
+    why: "35 bars at 112 BPM = 75 s of synth kick/snare/hat/bass/pad/pluck; strong beats to 6 s, every beat to 15 s, then off-beats. A sound cannot be checked by a shot or by code reading"
+    evidence: "index.html:338"
+    item: "One ~75-second song the game makes from its own synth sounds, charted to teach then ramp from 15 s"
+  - id: F5
+    result: pass
+    evidence: "index.html:450"
+    item: "Combo counter and score; a miss resets the combo"
+  - id: F6
+    result: pass
+    evidence: "index.html:457"
+    item: "Health bar drained by misses; at zero the song ends early"
+  - id: F7
+    result: not_run
+    mark: not assessed
+    why: "Each layer_hits hits in a row raise the layer target, a miss drops it, and the change applies on the bar line in schedule(); how it sounds is unchecked"
+    evidence: "index.html:462"
+    item: "Music layers that swell with the streak (drums → bass → melody) and drop on a miss"
+  - id: F8
+    result: pass
+    evidence: "index.html:616"
+    item: "Results screen with grade, accuracy and best combo; one key to replay"
+  - id: M1
+    result: pass
+    evidence: "index.html:388"
+    item: "A tap-to-calibrate screen first: tap along to 8 soft clicks, which sets this device's delay."
+  - id: M2
+    result: not_run
+    mark: not assessed
+    why: "The chart opens with [0, 2] bars over a kick; the sound is unchecked"
+    evidence: "index.html:338"
+    item: "Then the song starts: a gentle kick, and one ring closing on each strong beat, slow and spaced, so the first clicks teach the timing."
+  - id: M3
+    result: not_run
+    mark: not assessed
+    why: "The drums layer (hats on every ring) joins after 8 hits in a row, about 9 s in on a clean run; unchecked by ear"
+    evidence: "index.html:462"
+    item: "By 10 seconds a hi-hat joins as the combo grows."
+  - id: M4
+    result: not_run
+    mark: not assessed
+    why: "Off-beats start at bar 7 (15 s); the bass joins at about 15 s only on a clean streak; the bloom on Perfect is at line 467"
+    evidence: "index.html:338"
+    item: "At 15 seconds off-beat rings and quick doubles arrive, the bass comes in, and the flower blooms on each Perfect."
+  - id: M5
+    result: not_run
+    mark: not assessed
+    why: "This is the section's (guessed) mark, not an item"
+    evidence: "brief.md"
+    item: "*(guessed)*"
+  - id: C1
+    result: pass
+    evidence: "index.html:338"
+    item: "The first real trouble at about 15 seconds *(you said)*: off-beats and doubles."
+  - id: C2
+    result: pass
+    evidence: "config.js:21"
+    item: "Tight windows: Perfect ±45 ms, Good ±90 ms *(provisional)*."
+  - id: C3
+    result: pass
+    evidence: "index.html:450"
+    item: "A miss resets the combo and drains health; at zero the song ends early and goes to results."
+  - id: C4
+    result: pass
+    evidence: "index.html:346"
+    item: "The last 20 seconds are a dense burst."
+  - id: C5
+    result: pass
+    evidence: "index.html:642"
+    item: "A loss means playing the song again from the start."
+not_assessed:
+  - what: "scripted run"
+    why: "the browser stopped without a picture (exit 127)"

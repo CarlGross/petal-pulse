@@ -1,0 +1,803 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Is one well-timed click on a shrinking ring satisfying for a whole song? -->
+<!-- Date: 2026-11-29 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Petal Pulse</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f3dccb; overflow: hidden; }
+  body { font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; margin: 0 auto; cursor: pointer; touch-action: manipulation; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script src="config.js"></script>
+<script>
+'use strict';
+// Petal Pulse: a ring closes onto a paper flower on the beat; press the one button as they meet.
+// Song time runs on the fixed step; each press is stamped with the song time it was made at,
+// and judged against that, shifted by the player's calibrated delay.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
+const W = 1280, H = 720;        // logical size
+const PIXEL = false;
+const FONT = '"Nunito", "Quicksand", "Varela Round", "Trebuchet MS", ui-rounded, sans-serif';
+const TITLE = 'Petal Pulse';
+const CONTROLS = ['Space or click: press as the ring meets the flower', 'P: pause  ·  M: mute'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = []; // window.game.events: anything the game wants a run to see
+const TAU = Math.PI * 2;
+
+// ---- The look: soft pastel papercraft -----------------------------------------------------
+const COL = {
+  paper: '#fbf1e6', peach: '#f4d3bf', card: '#fffaf3',
+  target: '#f2b6c6', targetIn: '#f8d4dd', rim: '#e8a1b5', center: '#f5d88a', seedDot: '#d9a94a',
+  ring: '#a2678c', ringHi: '#d9adc8',
+  perfect: '#9cc39a', perfectText: '#557f52',
+  good: '#f3d77e', goodText: '#9a6f14',
+  miss: '#b9a8dc', missText: '#7d66b3',
+  text: '#5a3658', soft: '#8b6a86', track: '#efd9cc', leaf: '#b5d1a8', leafDark: '#8fb58a',
+};
+const CX = W / 2, CY = 372;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+function fit() { // fills the window at any size and pixel ratio
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  const s = PIXEL ? Math.max(1, Math.floor(k)) : k;
+  const r = PIXEL ? 1 : s * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
+  canvas.style.imageRendering = PIXEL ? 'pixelated' : 'auto';
+  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = !PIXEL;
+}
+addEventListener('resize', fit); fit();
+function text(s, x, y, size, c, align = 'center', weight = 700) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function paperShadow(blur = 8, dy = 3, a = 0.22) {
+  ctx.shadowColor = `rgba(120, 66, 80, ${a})`; ctx.shadowBlur = blur; ctx.shadowOffsetY = dy; ctx.shadowOffsetX = 0;
+}
+function noShadow() { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; }
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// The paper background is drawn once: a warm gradient, fibres, and faint blotches.
+const bg = document.createElement('canvas');
+(function paintPaper() {
+  const S = 2; bg.width = W * S; bg.height = H * S;
+  const b = bg.getContext('2d'); b.scale(S, S);
+  const g = b.createRadialGradient(CX, CY, 60, CX, CY, 820);
+  g.addColorStop(0, COL.paper); g.addColorStop(1, COL.peach);
+  b.fillStyle = g; b.fillRect(0, 0, W, H);
+  let s = 7; const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; // decoration only
+  for (let i = 0; i < 26; i++) { // soft blotches of thicker pulp
+    const x = r() * W, y = r() * H, rad = 40 + r() * 120;
+    const bl = b.createRadialGradient(x, y, 0, x, y, rad);
+    bl.addColorStop(0, 'rgba(255,255,255,0.18)'); bl.addColorStop(1, 'rgba(255,255,255,0)');
+    b.fillStyle = bl; b.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  b.lineCap = 'round';
+  for (let i = 0; i < 2600; i++) { // fibres
+    const x = r() * W, y = r() * H, a = r() * TAU, l = 3 + r() * 10;
+    b.strokeStyle = r() < 0.5 ? 'rgba(160,110,90,0.07)' : 'rgba(255,255,255,0.22)';
+    b.lineWidth = 0.6 + r() * 0.6;
+    b.beginPath(); b.moveTo(x, y); b.quadraticCurveTo(x + Math.cos(a + 0.6) * l * 0.5, y + Math.sin(a + 0.6) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l); b.stroke();
+  }
+})();
+
+// Cut-paper leaves in the corners, swaying gently with the beat.
+const CORNER_LEAVES = [
+  [40, 700, -0.5, 150, COL.leaf], [110, 720, -0.15, 120, COL.leafDark], [0, 610, -1.0, 110, '#cfe0c2'],
+  [1240, 700, 0.5, 150, COL.leaf], [1170, 720, 0.15, 115, COL.leafDark], [1280, 600, 1.0, 105, '#cfe0c2'],
+  [20, 20, -2.4, 120, '#f6c9b4'], [1260, 20, 2.4, 120, '#f6c9b4'],
+];
+function leafPath(l, w) {
+  ctx.beginPath(); ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(w, -l * 0.25, w * 0.7, -l * 0.8, 0, -l);
+  ctx.bezierCurveTo(-w * 0.7, -l * 0.8, -w, -l * 0.25, 0, 0); ctx.closePath();
+}
+function drawLeaf(l, color, vein = 'rgba(255,255,255,0.55)') {
+  ctx.fillStyle = color; leafPath(l, l * 0.32); ctx.fill();
+  ctx.save(); noShadow(); ctx.strokeStyle = vein; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, -l * 0.06); ctx.quadraticCurveTo(l * 0.04, -l * 0.5, 0, -l * 0.9); ctx.stroke();
+  for (let i = 1; i < 4; i++) {
+    const y = -l * (0.2 * i + 0.05);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(l * 0.13, y - l * 0.09);
+    ctx.moveTo(0, y); ctx.lineTo(-l * 0.13, y - l * 0.09); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawBackground(t, pulse) {
+  ctx.drawImage(bg, 0, 0, W, H);
+  paperShadow(10, 4, 0.18);
+  for (const [x, y, a, l, c] of CORNER_LEAVES) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(a + Math.sin(t * 0.9 + x) * 0.03 + pulse * 0.025);
+    drawLeaf(l, c); ctx.restore();
+  }
+  noShadow();
+}
+
+// ---- Figures: flower, ring, petals ---------------------------------------------------------
+function petalPath(len, w) {
+  ctx.beginPath(); ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(w, -len * 0.3, w * 0.85, -len * 0.92, 0, -len);
+  ctx.bezierCurveTo(-w * 0.85, -len * 0.92, -w, -len * 0.3, 0, 0); ctx.closePath();
+}
+// The target: a cut-paper flower inside a stitched paper rim at radius R.
+function drawFlower(x, y, R, bloom, wilt, spin, alpha = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.globalAlpha = alpha;
+  // pale paper disc behind the petals
+  paperShadow(10, 3, 0.16);
+  ctx.fillStyle = '#fdf6ee'; ctx.beginPath(); ctx.arc(0, 0, R - 4, 0, TAU); ctx.fill();
+  // the rim the ring meets
+  paperShadow(8, 3, 0.25);
+  ctx.strokeStyle = COL.rim; ctx.lineWidth = 12; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke();
+  noShadow();
+  ctx.setLineDash([5, 6]); ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  const s = 1 + bloom * 0.16 - wilt * 0.08;
+  ctx.rotate(spin);
+  // outer petals
+  paperShadow(6, 2, 0.22);
+  for (let i = 0; i < 12; i++) {
+    ctx.save(); ctx.rotate(i * TAU / 12 + wilt * 0.12 * Math.sin(i * 2.3));
+    ctx.fillStyle = COL.target; petalPath((R - 16) * s, 15); ctx.fill(); ctx.restore();
+  }
+  noShadow();
+  if (wilt > 0.01) { // a miss tints the petals lavender for a moment
+    ctx.globalAlpha = alpha * wilt * 0.6;
+    for (let i = 0; i < 12; i++) { ctx.save(); ctx.rotate(i * TAU / 12 + wilt * 0.12 * Math.sin(i * 2.3)); ctx.fillStyle = COL.miss; petalPath((R - 16) * s, 15); ctx.fill(); ctx.restore(); }
+    ctx.globalAlpha = alpha;
+  }
+  // petal creases
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1.2;
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12 - Math.PI / 2, l = (R - 22) * s;
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * 14, Math.sin(a) * 14); ctx.lineTo(Math.cos(a) * l, Math.sin(a) * l); ctx.stroke();
+  }
+  // inner petals
+  paperShadow(5, 2, 0.2);
+  for (let i = 0; i < 12; i++) {
+    ctx.save(); ctx.rotate(i * TAU / 12 + TAU / 24); ctx.fillStyle = COL.targetIn;
+    petalPath((R - 40) * s, 11); ctx.fill(); ctx.restore();
+  }
+  // the centre: a butter disc with seed dots
+  paperShadow(4, 2, 0.25);
+  ctx.fillStyle = COL.center; ctx.beginPath(); ctx.arc(0, 0, 17 * (0.9 + s * 0.1), 0, TAU); ctx.fill();
+  noShadow(); ctx.fillStyle = COL.seedDot;
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4, d = i === 0 ? 0 : 4 + (i % 3) * 3.5;
+    ctx.beginPath(); ctx.arc(Math.cos(a) * d, Math.sin(a) * d, 1.7, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+// The closing ring: a thick, slightly hand-cut paper band.
+function drawRing(x, y, r, alpha, wob, width = 11) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y);
+  const n = wob.length;
+  ctx.beginPath();
+  for (let k = 0; k <= n; k++) {
+    const a = k / n * TAU, rr = r + wob[k % n] * 1.5;
+    k ? ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  paperShadow(7, 3, 0.25); ctx.strokeStyle = COL.ring; ctx.lineWidth = width; ctx.lineJoin = 'round'; ctx.stroke();
+  noShadow(); ctx.strokeStyle = COL.ringHi; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(0, 0, Math.max(1, r - width * 0.28), 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+// A Perfect sheds sage petals.
+function drawPetalP(sz) {
+  ctx.fillStyle = COL.perfect; petalPath(sz, sz * 0.42); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, -sz * 0.1); ctx.lineTo(0, -sz * 0.8); ctx.stroke();
+}
+// A Good sheds small five-lobed butter blossoms.
+function drawBlossomG(sz) {
+  ctx.fillStyle = COL.good;
+  for (let i = 0; i < 5; i++) {
+    const a = i * TAU / 5;
+    ctx.beginPath(); ctx.ellipse(Math.cos(a) * sz * 0.42, Math.sin(a) * sz * 0.42, sz * 0.36, sz * 0.26, a, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = '#e0b04f'; ctx.beginPath(); ctx.arc(0, 0, sz * 0.18, 0, TAU); ctx.fill();
+}
+// A Miss drops a curled lavender leaf.
+function drawLeafM(sz) {
+  ctx.fillStyle = COL.miss;
+  ctx.beginPath(); ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(sz * 0.5, -sz * 0.2, sz * 0.55, -sz * 0.75, sz * 0.15, -sz);
+  ctx.quadraticCurveTo(sz * 0.05, -sz * 0.7, sz * 0.25, -sz * 0.55);
+  ctx.bezierCurveTo(-sz * 0.1, -sz * 0.6, -sz * 0.4, -sz * 0.25, 0, 0); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, -2); ctx.quadraticCurveTo(sz * 0.2, -sz * 0.4, sz * 0.18, -sz * 0.75); ctx.stroke();
+}
+
+// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
+// Each press of the one button is stamped with the song time it happened at.
+const down = new Set(), hit = new Set();
+const pressQueue = [];
+const pressed = code => hit.has(code); // true for one step after the key goes down
+function pressTime() { return state.t + acc + Math.max(0, clock.now() - last); }
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) {
+    down.add(e.code); hit.add(e.code);
+    if (e.code === 'Space') pressQueue.push(pressTime());
+  }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  startAudio(); hit.add('Space'); pressQueue.push(pressTime());
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('blur', () => { down.clear(); if (scene === 'play') pauseGame(); });
+function takePresses() { // the presses since the last step; a check's game.press('Space') stamps now
+  const out = pressQueue.splice(0);
+  if (!out.length && pressed('Space')) out.push(state.t);
+  return out;
+}
+
+// ---- Audio: started on first input, mute on M --------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); // a check may inject one
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+    try { initBus(); } catch (err) { events.push({ type: 'audio-init', error: String(err) }); }
+  }
+  if (audio.ac.state === 'suspended' && scene !== 'pause') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function initBus() {
+  const ac = audio.ac;
+  const soft = ac.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 6500; soft.connect(audio.out);
+  audio.bus = ac.createGain(); audio.bus.gain.value = 0.8; audio.bus.connect(soft);
+  audio.delay = ac.createDelay(1); audio.delay.delayTime.value = 0.4;
+  const fb = ac.createGain(); fb.gain.value = 0.28; const wet = ac.createGain(); wet.gain.value = 0.22;
+  audio.delay.connect(fb).connect(audio.delay); audio.delay.connect(wet).connect(soft);
+  const len = ac.sampleRate; audio.noise = ac.createBuffer(1, len, ac.sampleRate);
+  const d = audio.noise.getChannelData(0); let s = 11;
+  for (let i = 0; i < len; i++) { s = (s * 16807) % 2147483647; d[i] = s / 1073741823.5 - 1; }
+}
+function latency() { return audio ? (audio.ac.outputLatency || audio.ac.baseLatency || 0) : 0; }
+function env(g, at, att, peak, dec) {
+  g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(peak, at + att);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + att + dec);
+}
+function voice(type, f, at, dur, dest) {
+  const o = audio.ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, at);
+  o.connect(dest); o.start(at); o.stop(at + dur + 0.05); return o;
+}
+function gainTo(dest) { const g = audio.ac.createGain(); g.connect(dest); return g; }
+function noiseTo(dest, at, dur) {
+  const n = audio.ac.createBufferSource(); n.buffer = audio.noise; n.connect(dest);
+  n.start(at, (at * 7.3) % 0.5); n.stop(at + dur + 0.05);
+}
+function filterTo(type, f, q, dest) { const b = audio.ac.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.connect(dest); return b; }
+const SOUND = {
+  kick(at, e) { const g = gainTo(audio.bus); env(g, at, 0.003, 0.8 * e.v, 0.3); const o = voice('sine', 140, at, 0.35, g); o.frequency.exponentialRampToValueAtTime(44, at + 0.16); },
+  snare(at) {
+    const g = gainTo(audio.bus); env(g, at, 0.002, 0.22, 0.16); noiseTo(filterTo('bandpass', 1900, 0.7, g), at, 0.2);
+    const g2 = gainTo(audio.bus); env(g2, at, 0.002, 0.18, 0.08); voice('triangle', 210, at, 0.1, g2);
+  },
+  hat(at) { const g = gainTo(audio.bus); env(g, at, 0.001, 0.12, 0.05); noiseTo(filterTo('highpass', 7000, 0.5, g), at, 0.07); },
+  stick(at, e) { const g = gainTo(audio.bus); env(g, at, 0.001, 0.32 * e.v, 0.06); voice('triangle', 1250, at, 0.08, g); },
+  tick(at) { const g = gainTo(audio.bus); env(g, at, 0.001, 0.4, 0.05); voice('triangle', 1500, at, 0.07, g); voice('sine', 750, at, 0.07, g); },
+  bass(at, e) { const g = gainTo(audio.bus); env(g, at, 0.008, 0.32, e.d); voice('triangle', e.f, at, e.d + 0.05, filterTo('lowpass', 700, 1, g)); voice('sine', e.f * 2, at, e.d, g); },
+  pad(at, e) {
+    const g = gainTo(audio.bus), lp = filterTo('lowpass', 1500, 0.5, g);
+    g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(0.09, at + 0.3);
+    g.gain.setValueAtTime(0.09, at + Math.max(0.3, e.d - 0.25)); g.gain.exponentialRampToValueAtTime(0.0001, at + e.d + 0.45);
+    for (const f of e.f) { voice('sine', f * 1.0017, at, e.d + 0.5, lp); voice('sine', f * 0.9983, at, e.d + 0.5, lp); }
+  },
+  pluck(at, e) {
+    const g = gainTo(audio.bus); g.connect(audio.delay); env(g, at, 0.004, 0.2, 0.45);
+    voice('sine', e.f, at, 0.5, g); const g2 = gainTo(g); g2.gain.value = 0.25; voice('triangle', e.f * 2, at, 0.3, g2);
+  },
+};
+function playEvent(e, inSeconds) {
+  if (!audio || muted || audio.ac.state !== 'running' || !audio.bus) return;
+  const at = audio.ac.currentTime + Math.max(0, inSeconds - latency());
+  SOUND[e.k](at, e);
+}
+function hitSound(grade) { // the press's own answer, at once
+  if (!audio || muted || !audio.bus) return;
+  const at = audio.ac.currentTime;
+  if (grade === 'perfect') { const g = gainTo(audio.bus); env(g, at, 0.002, 0.16, 0.3); voice('sine', 1568, at, 0.35, g); voice('sine', 2349, at, 0.25, g); }
+  else if (grade === 'good') { const g = gainTo(audio.bus); env(g, at, 0.002, 0.12, 0.2); voice('sine', 1175, at, 0.25, g); }
+  else { const g = gainTo(audio.bus); env(g, at, 0.002, 0.22, 0.16); const o = voice('triangle', 180, at, 0.2, g); o.frequency.exponentialRampToValueAtTime(90, at + 0.16); }
+}
+
+// ---- The song: made by the game, charted to teach and then ramp --------------------------
+// Each bar lists where its rings land, in beats (0-3.75). 35 bars at 112 BPM is 75 s.
+const CHART = [
+  [0, 2], [0, 2], [0, 2],                                                         // 0-6 s: strong beats
+  [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3],                          // every beat, to 15 s
+  [0, 1, 1.5, 2, 3], [0, 1, 2, 2.5, 3], [0, 1, 1.5, 2, 3], [0, 1, 2, 3],           // 15 s: off-beats
+  [0, 0.5, 1, 2, 3], [0, 1, 2, 3, 3.5], [0, 1, 1.5, 2, 3], [0, 1, 1.5, 2, 3, 3.5], [0, 2, 3],
+  [0, 0.75, 1.5, 2, 3], [0, 0.5, 1, 1.25, 2, 3], [0, 1.5, 2, 2.5, 3.5],             // 34 s: syncopation, quick doubles
+  [0, 0.5, 1, 1.5, 2, 3], [0, 0.75, 1.5, 2, 3], [0, 1, 1.75, 2, 3, 3.25],
+  [0, 1.5, 2, 2.5, 3.5], [0, 0.5, 1, 1.5, 2, 3], [0, 2],                           // a breath
+  [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [0, 0.5, 1, 1.25, 1.5, 2, 2.5, 3, 3.5],          // 54 s: the burst
+  [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [0, 0.25, 0.5, 1, 1.5, 2, 2.25, 2.5, 3, 3.5],
+  [0, 0.5, 1, 1.25, 1.5, 2, 2.5, 3, 3.5], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.25, 3.5],
+  [0, 0.25, 0.5, 1, 1.5, 2, 2.25, 2.5, 3, 3.5], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.25, 3.5],
+  [0, 0.5, 1, 1.5, 2, 2.5, 3], [0],                                                // the last ring
+];
+const CHORDS = [ // F, Dm, Bb, C
+  { bass: 87.31, pad: [349.23, 440.0, 523.25] },
+  { bass: 73.42, pad: [293.66, 349.23, 440.0] },
+  { bass: 58.27, pad: [233.08, 293.66, 349.23] },
+  { bass: 65.41, pad: [261.63, 329.63, 392.0] },
+];
+const MELODY = [349.23, 392.0, 440.0, 523.25, 587.33, 698.46, 783.99, 880.0, 1046.5]; // F major pentatonic
+const LAYERS = ['drums', 'bass', 'melody'];
+
+function buildSong() {
+  const beat = 60 / tune.bpm, bar = beat * 4;
+  const notes = [], music = [];
+  let mi = 3;
+  for (let i = 0; i < tune.lead_in_beats; i++) music.push({ t: -(tune.lead_in_beats - i) * beat, k: 'stick', L: -1, v: i === 0 ? 1 : 0.7 });
+  CHART.forEach((offs, b) => {
+    const chord = CHORDS[b % 4];
+    music.push({ t: b * bar, k: 'bar', L: -1 });
+    music.push({ t: b * bar, k: 'pad', L: 0, f: chord.pad, d: bar });
+    for (let i = 0; i < 4; i++) music.push({ t: (b * 4 + i) * beat, k: 'kick', L: 0, v: i % 2 ? 0.55 : 0.9 });
+    music.push({ t: (b * 4 + 1) * beat, k: 'snare', L: 1 }, { t: (b * 4 + 3) * beat, k: 'snare', L: 1 });
+    for (let i = 0; i < 8; i++) music.push({ t: (b * 4 + i / 2) * beat, k: 'bass', L: 2, f: i === 6 ? chord.bass * 1.5 : chord.bass, d: beat * 0.42 });
+    for (const o of offs) {
+      const t = (b * 4 + o) * beat;
+      mi = Math.max(0, Math.min(MELODY.length - 1, mi + Math.floor(rng() * 5) - 2));
+      notes.push({ t, done: null, wob: Array.from({ length: 36 }, () => rng() * 2 - 1) });
+      music.push({ t, k: 'hat', L: 1 }, { t, k: 'pluck', L: 3, f: MELODY[mi] });
+    }
+  });
+  const end = CHART.length * bar;
+  music.push({ t: end, k: 'pad', L: 0, f: CHORDS[0].pad, d: bar * 1.5 }, { t: end, k: 'kick', L: 0, v: 0.9 });
+  music.sort((a, b) => a.t - b.t);
+  if (audio && audio.delay) audio.delay.delayTime.value = beat * 0.75;
+  return { notes, music, beat, bar, end };
+}
+function buildCalibration() {
+  const beat = 60 / tune.bpm, clicks = [];
+  for (let i = 0; i < tune.calib_clicks; i++) clicks.push({ t: 0.9 + i * beat, k: 'tick', L: -1 });
+  return { notes: [], music: clicks, beat, bar: beat * 4, end: clicks[clicks.length - 1].t + 0.7 };
+}
+// Plays the song's events that fall inside the lookahead, and moves the music layer on bar lines.
+function schedule() {
+  const S = state.song; if (!S) return;
+  const ahead = state.t + tune.lookahead + latency();
+  while (state.mi < S.music.length && S.music[state.mi].t < ahead) {
+    const e = S.music[state.mi++];
+    if (e.k === 'bar') { state.layer = state.layerTarget; continue; }
+    if (e.L > state.layer) continue;
+    playEvent(e, e.t - (state.t + acc));
+  }
+}
+
+// ---- Scenes ------------------------------------------------------------------------------
+let scene, state;
+let inputOffset = 0, calibrated = false, bestGrade = null; // kept for the session, across replays
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = {
+    t: 0, score: 0, gained: '', song: null, mi: 0, ni: 0,
+    combo: 0, bestCombo: 0, health: tune.health_max, perfect: 0, good: 0, miss: 0, taps: 0,
+    layer: 0, layerTarget: 0, streak: 0, bloom: 0, wilt: 0, shake: 0, pulse: 0,
+    parts: [], pops: [], popText: null, failed: false, endAt: 0, accuracy: 0, grade: '',
+    cal: null, overT: 0,
+  };
+}
+function go(s) { scene = s; pressQueue.length = 0; }
+function startSong() {
+  reset(); state.song = buildSong(); state.t = -tune.lead_in_beats * state.song.beat; go('play');
+  events.push({ type: 'song-start' });
+}
+function startCalibration() {
+  reset(); state.song = buildCalibration(); state.cal = { taps: [], done: false, msg: '', doneT: 0 }; go('calibrate');
+}
+function pauseGame() { go('pause'); if (audio && audio.ac.state === 'running') audio.ac.suspend(); }
+function resumeGame() { go('play'); if (audio && audio.ac.state === 'suspended') audio.ac.resume(); }
+function beatPulse(t) {
+  const b = state.song ? state.song.beat : 60 / tune.bpm;
+  const ph = (((t % b) + b) % b) / b; return Math.exp(-ph * 6);
+}
+
+// Judging ------------------------------------------------------------------------------------
+function judgePress(t) { // t: the press's song time, already shifted by the calibrated delay
+  const S = state.song, notes = S.notes;
+  while (state.ni < notes.length && t - notes[state.ni].t > tune.window_good) { // rings already gone
+    judge('miss', null); if (scene !== 'play') return;
+  }
+  const n = notes[state.ni];
+  if (!n || t < n.t - tune.window_miss) { // nothing close: a soft tap, no judgement
+    state.taps++; state.pops.push({ r: tune.target_radius, life: 0.3, max: 0.3, kind: 'tap' }); return;
+  }
+  const d = t - n.t, a = Math.abs(d);
+  judge(a <= tune.window_perfect ? 'perfect' : a <= tune.window_good ? 'good' : 'miss', d);
+}
+function judge(grade, d) {
+  const n = state.song.notes[state.ni++]; n.done = grade;
+  const R = tune.target_radius;
+  hitSound(grade);
+  events.push({ type: 'judge', grade, d });
+  if (grade === 'miss') {
+    state.miss++; state.combo = 0; state.streak = 0;
+    state.layerTarget = Math.max(0, state.layerTarget - 1);
+    state.health = Math.max(0, state.health - tune.miss_damage);
+    state.wilt = 1; state.shake = 0.25;
+    state.popText = { s: 'Miss', c: COL.missText, sub: d == null ? '' : d < 0 ? 'early' : 'late', life: 0.6 };
+    for (let i = 0; i < 3; i++) spawnPart('miss', R * 0.8);
+    state.parts.push({ kind: 'ringfall', x: CX, y: CY, vx: 0, vy: 30, rot: 0, vr: 0, life: 0.6, max: 0.6, r: R, wob: n.wob });
+    if (state.health <= 0) finish(false);
+    return;
+  }
+  state.combo++; state.bestCombo = Math.max(state.bestCombo, state.combo);
+  state.streak++;
+  if (state.streak >= tune.layer_hits) { state.layerTarget = Math.min(3, state.layerTarget + 1); state.streak = 0; }
+  const mult = 1 + tune.combo_bonus * Math.floor(state.combo / 10);
+  if (grade === 'perfect') {
+    state.perfect++; state.score += Math.round(tune.score_perfect * mult);
+    state.health = Math.min(tune.health_max, state.health + tune.heal_perfect);
+    state.bloom = 1;
+    state.popText = { s: 'Perfect', c: COL.perfectText, sub: '', life: 0.55 };
+    for (let i = 0; i < 9; i++) spawnPart('perfect', R);
+  } else {
+    state.good++; state.score += Math.round(tune.score_good * mult);
+    state.health = Math.min(tune.health_max, state.health + tune.heal_good);
+    state.bloom = Math.max(state.bloom, 0.5);
+    state.popText = { s: 'Good', c: COL.goodText, sub: d < 0 ? 'early' : 'late', life: 0.55 };
+    for (let i = 0; i < 5; i++) spawnPart('good', R);
+  }
+  state.pops.push({ r: R, life: 0.35, max: 0.35, kind: grade });
+}
+function spawnPart(kind, R) {
+  const a = rng() * TAU, sp = kind === 'miss' ? 40 + rng() * 40 : 140 + rng() * 160;
+  state.parts.push({
+    kind, x: CX + Math.cos(a) * R, y: CY + Math.sin(a) * R,
+    vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - (kind === 'miss' ? 0 : 40),
+    rot: a + Math.PI / 2, vr: (rng() - 0.5) * 6, life: 1.1 + rng() * 0.5, max: 1.6, sz: 14 + rng() * 10,
+  });
+}
+function grade(acc) {
+  return acc >= tune.grade_s ? 'S' : acc >= tune.grade_a ? 'A' : acc >= tune.grade_b ? 'B' : acc >= tune.grade_c ? 'C' : 'D';
+}
+const GRADE_ORDER = 'SABCD';
+function finish(complete) {
+  const total = state.song.notes.length;
+  state.accuracy = (state.perfect + state.good * 0.5) / total;
+  state.grade = grade(state.accuracy);
+  state.failed = !complete; state.endAt = Math.max(0, state.t);
+  if (!bestGrade || GRADE_ORDER.indexOf(state.grade) < GRADE_ORDER.indexOf(bestGrade)) bestGrade = state.grade;
+  state.gained = `Grade ${state.grade} · ${(state.accuracy * 100).toFixed(1)}%`;
+  state.overT = 0;
+  events.push({ type: complete ? 'song-complete' : 'song-failed', grade: state.grade, accuracy: state.accuracy });
+  go(complete ? 'results' : 'over');
+}
+function updateEffects(dt) {
+  state.bloom = Math.max(0, state.bloom - dt * 3.2);
+  state.wilt = Math.max(0, state.wilt - dt * 2.4);
+  state.shake = Math.max(0, state.shake - dt);
+  if (state.popText) { state.popText.life -= dt; if (state.popText.life <= 0) state.popText = null; }
+  for (const p of state.pops) p.life -= dt;
+  state.pops = state.pops.filter(p => p.life > 0);
+  for (const p of state.parts) {
+    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    p.vx *= Math.pow(0.12, dt); p.vy = p.vy * Math.pow(0.2, dt) + 160 * dt; // paper drifts, then falls
+  }
+  state.parts = state.parts.filter(p => p.life > 0);
+}
+
+// Drawing play ----------------------------------------------------------------------------------
+function songTime() { return state.t + (scene === 'play' ? ALPHA * STEP : 0); }
+function drawStage(st) {
+  const R = tune.target_radius, pulse = beatPulse(st);
+  drawBackground(st, pulse);
+  ctx.save();
+  if (state.shake > 0) ctx.translate(Math.sin(st * 90) * state.shake * 16, 0);
+  drawFlower(CX, CY, R, state.bloom + pulse * 0.08, state.wilt, st * 0.15);
+  // feedback rings that pop outward
+  for (const p of state.pops) {
+    const k = 1 - p.life / p.max;
+    ctx.save(); ctx.globalAlpha = (1 - k) * (p.kind === 'tap' ? 0.35 : 0.8);
+    ctx.strokeStyle = p.kind === 'perfect' ? COL.perfect : p.kind === 'good' ? COL.good : COL.soft;
+    ctx.lineWidth = p.kind === 'tap' ? 3 : 8 * (1 - k) + 2;
+    ctx.beginPath(); ctx.arc(CX, CY, p.r + k * (p.kind === 'tap' ? 14 : 46), 0, TAU); ctx.stroke(); ctx.restore();
+  }
+  // the closing rings, nearest brightest
+  const S = state.song;
+  if (S && scene !== 'calibrate') {
+    const ap = tune.approach_time, grow = R * (tune.ring_start_scale - 1);
+    for (let i = S.notes.length - 1; i >= state.ni; i--) {
+      const n = S.notes[i], dt = n.t - st;
+      if (dt > ap) continue;
+      const p = dt / ap, r = R + grow * p;
+      if (r < R * 0.82) continue;
+      const fade = Math.min(1, (1 - p) / 0.25);
+      drawRing(CX, CY, r, fade * (i === state.ni ? 1 : 0.55), n.wob);
+    }
+  }
+  // falling paper
+  for (const p of state.parts) {
+    const a = Math.min(1, p.life / 0.4);
+    if (p.kind === 'ringfall') { drawRing(p.x, p.y, p.r, a * 0.6, p.wob, 9); continue; }
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    if (p.kind === 'perfect') drawPetalP(p.sz); else if (p.kind === 'good') drawBlossomG(p.sz * 0.8); else drawLeafM(p.sz);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function fmtTime(s) { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+function drawHUD(st) {
+  const S = state.song;
+  // Bloom (health): a stitched paper strip filled sage, a leaf at its tip
+  text('Bloom', 40, 30, 18, COL.soft, 'left');
+  const bw = 300, f = state.health / tune.health_max;
+  paperShadow(5, 2, 0.15); ctx.fillStyle = COL.track; roundRect(40, 44, bw, 18, 9); ctx.fill(); noShadow();
+  if (f > 0) { ctx.fillStyle = f < 0.3 ? COL.miss : COL.perfect; roundRect(40, 44, Math.max(18, bw * f), 18, 9); ctx.fill(); }
+  ctx.setLineDash([4, 5]); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(50, 53); ctx.lineTo(30 + bw, 53); ctx.stroke(); ctx.setLineDash([]);
+  ctx.save(); ctx.translate(40 + Math.max(18, bw * f) - 4, 50); ctx.rotate(0.9); paperShadow(3, 1, 0.2);
+  drawLeaf(26, f < 0.3 ? COL.missText : COL.leafDark); noShadow(); ctx.restore();
+  // score
+  text('Score', W - 40, 30, 18, COL.soft, 'right');
+  text(state.score.toLocaleString('en-US'), W - 40, 62, 34, COL.text, 'right', 800);
+  // combo, to the left of the flower
+  if (state.combo >= 2) {
+    const k = 1 + state.bloom * 0.12;
+    text(String(state.combo), 200, CY - 12, Math.round(54 * k), COL.text, 'center', 800);
+    text('combo', 200, CY + 30, 20, COL.soft);
+  }
+  // grade at the flower
+  if (state.popText) {
+    const p = state.popText, a = Math.min(1, p.life / 0.2);
+    ctx.save(); ctx.globalAlpha = a;
+    text(p.s, CX, CY - tune.target_radius - 44 - (1 - a) * 8, 34, p.c, 'center', 800);
+    if (p.sub) text(p.sub, CX, CY - tune.target_radius - 14, 18, COL.soft);
+    ctx.restore();
+  }
+  // music layers, to the right of the flower
+  text('Music', W - 200, CY - 66, 18, COL.soft);
+  LAYERS.forEach((name, i) => {
+    const on = state.layer > i, y = CY - 30 + i * 40;
+    paperShadow(4, 2, on ? 0.2 : 0.08);
+    ctx.fillStyle = on ? [COL.perfect, COL.good, COL.target][i] : '#f6e7dc';
+    roundRect(W - 260, y - 15, 120, 30, 15); ctx.fill(); noShadow();
+    text(name, W - 200, y, 18, on ? COL.text : COL.soft, 'center', on ? 800 : 600);
+  });
+  // song progress along a paper strip, a bud marking where you are
+  if (S && S.end) {
+    const x0 = 380, x1 = 900, pr = Math.max(0, Math.min(1, st / S.end));
+    ctx.fillStyle = COL.track; roundRect(x0, H - 40, x1 - x0, 8, 4); ctx.fill();
+    ctx.fillStyle = COL.rim; roundRect(x0, H - 40, Math.max(8, (x1 - x0) * pr), 8, 4); ctx.fill();
+    ctx.save(); ctx.translate(x0 + (x1 - x0) * pr, H - 36); paperShadow(3, 1, 0.2);
+    ctx.fillStyle = COL.target; petalPath(14, 7); ctx.fill(); ctx.rotate(Math.PI); ctx.fillStyle = COL.leafDark; petalPath(9, 4); ctx.fill();
+    noShadow(); ctx.restore();
+    text(`${fmtTime(st)} / ${fmtTime(S.end)}`, x1 + 20, H - 36, 18, COL.soft, 'left');
+  }
+  if (muted) text('Muted (M)', 40, H - 36, 18, COL.soft, 'left');
+  // the first rings teach the one rule
+  if (state.ni < 5 && scene === 'play') {
+    const a = st < 0 ? 1 : Math.max(0, 1 - state.ni / 5);
+    ctx.save(); ctx.globalAlpha = 0.4 + a * 0.6;
+    text(st < 0 ? 'Get ready: press as the ring meets the flower' : 'Space or click as the ring meets the flower', CX, CY + tune.target_radius + 78, 22, COL.text, 'center', 700);
+    ctx.restore();
+  }
+}
+function drawCard(x, y, w, h) {
+  paperShadow(18, 6, 0.22); ctx.fillStyle = COL.card; roundRect(x, y, w, h, 22); ctx.fill(); noShadow();
+  ctx.setLineDash([6, 7]); ctx.strokeStyle = COL.rim; ctx.lineWidth = 1.6; roundRect(x + 12, y + 12, w - 24, h - 24, 14); ctx.stroke(); ctx.setLineDash([]);
+}
+function drawResults() {
+  drawStage(state.t);
+  ctx.fillStyle = 'rgba(251,241,230,0.55)'; ctx.fillRect(0, 0, W, H);
+  const k = Math.min(1, state.overT / 0.35), y0 = 110 + (1 - k) * 30;
+  ctx.save(); ctx.globalAlpha = k;
+  drawCard(360, y0, 560, 500);
+  text(state.failed ? `The flower wilted at ${fmtTime(state.endAt)}` : 'Song complete', CX, y0 + 52, 30, COL.text, 'center', 800);
+  // the grade in a rosette of petals
+  const gc = { S: COL.perfect, A: COL.perfect, B: COL.good, C: COL.target, D: COL.miss }[state.grade];
+  ctx.save(); ctx.translate(CX, y0 + 160); paperShadow(5, 2, 0.2);
+  for (let i = 0; i < 14; i++) { ctx.save(); ctx.rotate(i * TAU / 14 + state.overT * 0.2); ctx.fillStyle = gc; petalPath(78, 18); ctx.fill(); ctx.restore(); }
+  ctx.fillStyle = COL.card; ctx.beginPath(); ctx.arc(0, 0, 50, 0, TAU); ctx.fill(); noShadow(); ctx.restore();
+  text(state.grade, CX, y0 + 164, 68, COL.text, 'center', 800);
+  text(`Accuracy ${(state.accuracy * 100).toFixed(1)}%`, CX, y0 + 272, 24, COL.text);
+  text(`Perfect ${state.perfect}   ·   Good ${state.good}   ·   Miss ${state.miss + (state.song.notes.length - state.ni)}`, CX, y0 + 310, 20, COL.soft, 'center', 600);
+  text(`Best combo ${state.bestCombo}   ·   Score ${state.score.toLocaleString('en-US')}`, CX, y0 + 342, 20, COL.soft, 'center', 600);
+  text(`Best grade this sitting: ${bestGrade}   ·   Your delay ${Math.round(inputOffset * 1000)} ms`, CX, y0 + 374, 18, COL.soft, 'center', 600);
+  text('Space or click: play again', CX, y0 + 424, 24, COL.text, 'center', 800);
+  text('C: calibrate again', CX, y0 + 458, 18, COL.soft, 'center', 600);
+  ctx.restore();
+}
+function resultsUpdate(dt) {
+  state.overT += dt; updateEffects(dt);
+  const p = takePresses();
+  if (state.overT < 0.5) return; // a stray last press never skips the results
+  if (pressed('KeyC')) { startCalibration(); return; }
+  if (p.length || pressed('Enter')) startSong();
+}
+
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() {
+      drawBackground(0, 0);
+      text('Petal Pulse: every figure', CX, 80, 30, COL.text, 'center', 800);
+      const items = [
+        ['Flower target', () => drawFlower(0, 0, 70, 0, 0, 0)],
+        ['Closing ring', () => drawRing(0, 0, 64, 1, Array.from({ length: 36 }, (_, i) => Math.sin(i * 1.7)))],
+        ['Perfect petal', () => { ctx.translate(0, 34); drawPetalP(70); }],
+        ['Good blossom', () => drawBlossomG(56)],
+        ['Miss leaf', () => { ctx.translate(-10, 38); drawLeafM(76); }],
+        ['Bloom leaf', () => { ctx.translate(0, 40); drawLeaf(80, COL.leafDark); }],
+      ];
+      items.forEach(([name, fn], i) => {
+        const x = 140 + i * 200;
+        ctx.save(); ctx.translate(x, 330); paperShadow(6, 3, 0.22); fn(); noShadow(); ctx.restore();
+        text(name, x, 450, 20, COL.text);
+      });
+    },
+  },
+  title: {
+    update(dt) {
+      state.t += dt; updateEffects(dt);
+      if (takePresses().length || pressed('Enter')) { calibrated ? startSong() : startCalibration(); }
+    },
+    draw() {
+      const t = state.t, R = tune.target_radius;
+      drawBackground(t, 0);
+      drawFlower(CX, CY, R, 0.15 + 0.1 * Math.sin(t * 2), 0, t * 0.15);
+      for (let i = 0; i < 2; i++) { // a demo ring closing again and again
+        const p = ((t * 0.8 + i * 0.5) % 1);
+        drawRing(CX, CY, R + R * 1.1 * (1 - p), Math.min(1, p / 0.25) * (1 - Math.max(0, p - 0.9) * 10), DEMO_WOB);
+      }
+      text(TITLE, CX, 88, 72, COL.text, 'center', 800);
+      text('Press as the ring meets the flower', CX, 146, 24, COL.soft, 'center', 600);
+      CONTROLS.forEach((c, i) => text(c, CX, 594 + i * 32, 20, COL.soft, 'center', 600));
+      text('Space or click to start', CX, 676, 28, COL.text, 'center', 800);
+    },
+  },
+  calibrate: {
+    update(dt) {
+      const c = state.cal, S = state.song;
+      if (pressed('Enter') && !c.done) { c.done = true; c.msg = 'skip'; c.doneT = state.t; }
+      for (const pt of takePresses()) {
+        if (c.done) continue;
+        let best = null;
+        for (const e of S.music) if (best == null || Math.abs(pt - e.t) < Math.abs(pt - best)) best = e.t;
+        const d = pt - best;
+        if (Math.abs(d) < 0.3) c.taps.push(d);
+        state.pops.push({ r: tune.target_radius, life: 0.3, max: 0.3, kind: 'good' });
+      }
+      state.t += dt; updateEffects(dt); schedule();
+      if (!c.done && state.t > S.end) {
+        c.done = true; c.doneT = state.t;
+        if (c.taps.length >= 4) {
+          const d = c.taps.slice(-6).sort((a, b) => a - b), m = d[Math.floor(d.length / 2)];
+          inputOffset = Math.max(-tune.calib_max_offset, Math.min(tune.calib_max_offset, m));
+          c.msg = 'set'; calibrated = true;
+        } else c.msg = 'few';
+        events.push({ type: 'calibrated', offset: inputOffset, taps: c.taps.length });
+      }
+      if (c.done && state.t - c.doneT > (c.msg === 'skip' ? 0.1 : 1.8)) { calibrated = true; startSong(); }
+    },
+    draw() {
+      const c = state.cal, S = state.song, t = state.t, R = tune.target_radius;
+      drawBackground(t, 0);
+      drawFlower(CX, CY, R, state.bloom, 0, t * 0.15, 0.9);
+      // a petal marker for each click: pink once it has sounded
+      S.music.forEach((e, i) => {
+        const a = -Math.PI / 2 + i * TAU / S.music.length, x = CX + Math.cos(a) * (R + 46), y = CY + Math.sin(a) * (R + 46);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a + Math.PI / 2); paperShadow(3, 1, 0.18);
+        ctx.fillStyle = t >= e.t ? COL.rim : '#f1e0d4'; petalPath(20, 9); ctx.fill(); noShadow(); ctx.restore();
+        const k = t - e.t; // each click sends one soft ripple
+        if (k >= 0 && k < 0.4) { ctx.save(); ctx.globalAlpha = (1 - k / 0.4) * 0.5; ctx.strokeStyle = COL.ring; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(CX, CY, R + k * 60, 0, TAU); ctx.stroke(); ctx.restore(); }
+      });
+      for (const p of state.pops) { ctx.save(); ctx.globalAlpha = p.life / p.max * 0.7; ctx.strokeStyle = COL.perfect; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(CX, CY, R - 10 + (1 - p.life / p.max) * 20, 0, TAU); ctx.stroke(); ctx.restore(); }
+      text('Tap along to the clicks', CX, 92, 40, COL.text, 'center', 800);
+      text('Space or click on each click you hear. This sets your delay.', CX, 140, 22, COL.soft, 'center', 600);
+      if (c.done && c.msg === 'set') {
+        text(`Your delay: ${inputOffset >= 0 ? '+' : ''}${Math.round(inputOffset * 1000)} ms`, CX, 612, 34, COL.text, 'center', 800);
+        text('Judging is shifted to match you', CX, 652, 20, COL.soft, 'center', 600);
+      } else if (c.done && c.msg === 'few') {
+        text('Too few taps: keeping your delay at ' + Math.round(inputOffset * 1000) + ' ms', CX, 612, 26, COL.text, 'center', 700);
+      } else {
+        text(`Taps ${c.taps.length} of ${S.music.length}`, CX, 612, 24, COL.text, 'center', 700);
+        text('Enter: skip', CX, 652, 18, COL.soft, 'center', 600);
+      }
+    },
+  },
+  play: {
+    update(dt) {
+      if (pressed('KeyP') || pressed('Escape')) { pauseGame(); return; }
+      for (const pt of takePresses()) { judgePress(pt - inputOffset); if (scene !== 'play') return; } // a miss can end the song
+      state.t += dt;
+      const S = state.song, jt = state.t - inputOffset;
+      while (state.ni < S.notes.length && jt > S.notes[state.ni].t + tune.window_good) {
+        judge('miss', null); if (scene !== 'play') return;
+      }
+      updateEffects(dt); schedule();
+      if (state.ni >= S.notes.length && state.t > S.end + 0.6) finish(true);
+    },
+    draw() { const st = songTime(); drawStage(st); drawHUD(st); },
+  },
+  pause: {
+    update() { pressQueue.length = 0; if (pressed('KeyP') || pressed('Escape')) resumeGame(); },
+    draw() {
+      drawStage(state.t); drawHUD(state.t);
+      ctx.fillStyle = 'rgba(251,241,230,0.6)'; ctx.fillRect(0, 0, W, H);
+      drawCard(490, 270, 300, 160);
+      text('Paused', CX, 330, 44, COL.text, 'center', 800); text('P to resume', CX, 380, 20, COL.soft, 'center', 600);
+    },
+  },
+  over: { update: resultsUpdate, draw: drawResults },     // the flower wilted: the song ended early
+  results: { update: resultsUpdate, draw: drawResults },  // the song finished
+};
+const DEMO_WOB = Array.from({ length: 36 }, (_, i) => Math.sin(i * 2.1) * 0.8);
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1; // ALPHA: how far the frame is between the last two steps
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now; // a stall never fast-forwards the game
+  while (acc >= STEP) { acc -= STEP; step(); }
+  ALPHA = acc / STEP; // draw between steps, so the view never judders
+  drawFrame();
+}
+function drawFrame() { scenes[scene].draw(); }
+function frame() { tick(); requestAnimationFrame(frame); }
+// A headless browser on a time budget runs timers but almost no animation frames: a timer
+// ticks when no frame has come for 100 ms on a visible page; a hidden tab stays paused.
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; }, // the loop steps; a check empties it
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+if (scene === 'play') { startSong(); }
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+Nearest game: osu! (its hit circles with shrinking approach rings); this one differs in having a single fixed target in the centre that every ring closes onto, one button with no aiming or cursor, and a song built live from its own synth layers that grow and drop with your streak.
